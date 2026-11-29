@@ -1110,11 +1110,26 @@ function getWebDAVPublicFileUrl(webdavCredentials, filePath) {
 
 // 拉取远端图片并写入统一响应头（外链与路过图床共用）
 async function fetchRemoteImage(context, imageUrl, encodedFileName, fileType) {
-    const response = await fetch(imageUrl);
-    if (!response.ok) return response;
+    const request = context.request;
+    const method = request?.method === 'HEAD' ? 'HEAD' : 'GET';
+
+    // 透传 Range，按需返回 206 分片，便于预览与下载中断续传
+    const fetchHeaders = {};
+    const range = request?.headers?.get?.('Range');
+    if (range) {
+        fetchHeaders.Range = range;
+    }
+
+    const response = await fetch(imageUrl, { method, headers: fetchHeaders });
+    if (!response.ok && response.status !== 206) return response;
 
     const headers = new Headers(response.headers);
     setCommonHeaders(headers, encodedFileName, fileType, getFileCacheControl(context));
+
+    if (method === 'HEAD') {
+        return handleHeadRequest(headers, response.headers.get('ETag'));
+    }
+
     return new Response(response.body, {
         status: response.status,
         statusText: response.statusText,
@@ -1132,12 +1147,9 @@ async function handleImgchrFile(context, metadata, encodedFileName, fileType) {
         return new Response('Error: IMGCHR image URL not found', { status: 500 });
     }
 
-    // 未请求图片处理时直接跳转到图床直链
-    if (!context.imageTransform?.requested) {
-        return Response.redirect(imageUrl, 302);
-    }
-
     try {
+        // 统一代理转发而不是 302：图床常有防盗链或 Referer 校验，
+        // 直接跳转会让管理端预览、公开列表出现空白图。
         return await fetchRemoteImage(context, imageUrl, encodedFileName, fileType);
     } catch (error) {
         return new Response(`Error: Failed to fetch IMGCHR image - ${error.message}`, { status: 500 });

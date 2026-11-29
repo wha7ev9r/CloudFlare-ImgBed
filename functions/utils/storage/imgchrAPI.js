@@ -68,7 +68,9 @@ export class ImgchrAPI {
         form.append('source', uploadFile, uploadFileName);
         form.append('format', 'json');
         if (this.albumId) {
+            // 不同 Chevereto 版本/站点对相册参数命名不一致，两者都带上以兼容
             form.append('album_id', this.albumId);
+            form.append('album', this.albumId);
         }
 
         let response;
