@@ -3,6 +3,9 @@ services:
     image: marseventh/cloudflare-imgbed:latest
     # environment:
     #   AI_CONFIG_SECRET: "" # 填写至少 32 个字符的随机密钥，用于加密保存 AI 供应商 API Key
+    #   IMGCHR_API_KEY: ""        # 路过图床 API 密钥（启用 IMGCHR 渠道时必填）
+    #   IMGCHR_API_URL: ""        # 可选，默认 https://imgchr.com/api/user/upload
+    #   IMGCHR_ALBUM_ID: ""       # 可选，目标相册 ID
     ports:
       - "7658:8080"
     volumes:

@@ -169,6 +169,8 @@ export async function deleteFile(env, fileId, cdnUrl, url) {
             await deleteWebDAVFile(env, img);
         }
 
+        // 路过图床（IMGCHR）渠道未公开删除接口，这里只删除本地记录，远端图片保留
+
         // 删除数据库中的记录
         // 注意：容量统计现在由索引自动维护，删除文件后索引更新时会自动重新计算
         await db.delete(fileId);

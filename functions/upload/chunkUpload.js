@@ -1,6 +1,6 @@
 import { createS3Client } from '../utils/storage/s3Client.js';
 /* ======= 客户端分块上传处理 ======= */
-import { createResponse, selectConsistentChannel, getUploadIp, getIPAddress, buildUniqueFileId, endUpload } from './uploadTools';
+import { createResponse, selectConsistentChannel, getUploadIp, getIPAddress, buildUniqueFileId, endUpload, IMGCHR_CHUNKED_UPLOAD_ERROR, WEBDAV_CHUNKED_UPLOAD_ERROR } from './uploadTools';
 import { TelegramAPI } from '../utils/storage/telegramAPI';
 import { DiscordAPI } from '../utils/storage/discordAPI';
 import { CreateMultipartUploadCommand, UploadPartCommand, AbortMultipartUploadCommand } from "@aws-sdk/client-s3";
@@ -36,7 +36,10 @@ export async function initializeChunkedUpload(context) {
         // 获取上传渠道
         const uploadChannel = url.searchParams.get('uploadChannel') || 'telegram';
         if (uploadChannel === 'webdav') {
-            return createResponse('Error: WebDAV channel does not support chunked uploads. Please use non-chunked upload within your Cloudflare request body limit.', { status: 400 });
+            return createResponse(WEBDAV_CHUNKED_UPLOAD_ERROR, { status: 400 });
+        }
+        if (uploadChannel === 'imgchr') {
+            return createResponse(IMGCHR_CHUNKED_UPLOAD_ERROR, { status: 400 });
         }
         // 获取指定的渠道名称
         const channelName = url.searchParams.get('channelName') || '';
@@ -127,7 +130,10 @@ export async function handleChunkUpload(context) {
         // 获取上传渠道
         const uploadChannel = url.searchParams.get('uploadChannel') || sessionInfo.uploadChannel || 'telegram';
         if (uploadChannel === 'webdav') {
-            return createResponse('Error: WebDAV channel does not support chunked uploads. Please use non-chunked upload within your Cloudflare request body limit.', { status: 400 });
+            return createResponse(WEBDAV_CHUNKED_UPLOAD_ERROR, { status: 400 });
+        }
+        if (uploadChannel === 'imgchr') {
+            return createResponse(IMGCHR_CHUNKED_UPLOAD_ERROR, { status: 400 });
         }
         // 获取指定的渠道名称
         const channelName = url.searchParams.get('channelName') || sessionInfo.channelName || '';

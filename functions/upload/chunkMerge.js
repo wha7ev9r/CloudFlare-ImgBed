@@ -1,6 +1,6 @@
 import { createS3Client } from '../utils/storage/s3Client.js';
 /* ========== 分块合并处理 ========== */
-import { createResponse, getUploadIp, getIPAddress, selectConsistentChannel, buildUniqueFileId, endUpload, sanitizeUploadFolder } from './uploadTools';
+import { createResponse, getUploadIp, getIPAddress, selectConsistentChannel, buildUniqueFileId, endUpload, sanitizeUploadFolder, IMGCHR_CHUNKED_UPLOAD_ERROR, WEBDAV_CHUNKED_UPLOAD_ERROR } from './uploadTools';
 import { retryFailedChunks, cleanupFailedMultipartUploads, checkChunkUploadStatuses, cleanupChunkData, cleanupUploadSession } from './chunkUpload';
 import { CompleteMultipartUploadCommand } from "@aws-sdk/client-s3";
 import { getDatabase } from '../utils/databaseAdapter.js';
@@ -49,7 +49,10 @@ export async function handleChunkMerge(context) {
         // 使用会话中的上传渠道，或者从URL参数获取
         uploadChannel = url.searchParams.get('uploadChannel') || sessionInfo.uploadChannel || 'telegram';
         if (uploadChannel === 'webdav') {
-            return createResponse('Error: WebDAV channel does not support chunked uploads. Please use non-chunked upload within your Cloudflare request body limit.', { status: 400 });
+            return createResponse(WEBDAV_CHUNKED_UPLOAD_ERROR, { status: 400 });
+        }
+        if (uploadChannel === 'imgchr') {
+            return createResponse(IMGCHR_CHUNKED_UPLOAD_ERROR, { status: 400 });
         }
 
         // 获取指定的渠道名称（优先URL参数，其次会话信息）

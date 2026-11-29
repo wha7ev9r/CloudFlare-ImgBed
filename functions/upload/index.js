@@ -12,6 +12,7 @@ import { TelegramAPI } from "../utils/storage/telegramAPI";
 import { DiscordAPI } from "../utils/storage/discordAPI";
 import { HuggingFaceAPI } from "../utils/storage/huggingfaceAPI";
 import { WebDAVAPI } from "../utils/storage/webdavAPI";
+import { ImgchrAPI, isImgchrImageInput, toHttpUrl } from "../utils/storage/imgchrAPI";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { getDatabase } from '../utils/databaseAdapter.js';
 
@@ -119,6 +120,9 @@ async function processFileUpload(context, formdata = null) {
             break;
         case 'webdav':
             uploadChannel = 'WebDAV';
+            break;
+        case 'imgchr':
+            uploadChannel = 'IMGCHR';
             break;
         case 'external':
             uploadChannel = 'External';
@@ -253,6 +257,15 @@ async function processFileUpload(context, formdata = null) {
         } else {
             err = await res.text();
         }
+    } else if (uploadChannel === 'IMGCHR') {
+        // ---------------------路过图床（IMGCHR）渠道------------------
+        const res = await uploadFileToImgchr(context, fullId, metadata, returnLink);
+        // 400 表示渠道未配置或文件类型不支持，重试其他渠道没有意义
+        if (res.status === 200 || res.status === 400 || !autoRetry) {
+            return res;
+        } else {
+            err = await res.text();
+        }
     } else if (uploadChannel === 'External') {
         // --------------------外链渠道----------------------
         const res = await uploadFileToExternal(context, fullId, metadata, returnLink);
@@ -272,10 +285,10 @@ async function processFileUpload(context, formdata = null) {
     return res;
 }
 
-// 构建上传成功响应，自动附带 publicUrl（如果已配置）
-function buildUploadResponse(context, returnLink) {
+// 构建上传成功响应，自动附带 publicUrl（如果已配置且本次需要）
+function buildUploadResponse(context, returnLink, options = {}) {
     const result = { src: returnLink };
-    if (context.publicUrl) {
+    if (options.includePublicUrl !== false && context.publicUrl) {
         result.publicUrl = context.publicUrl;
     }
     return createResponse(JSON.stringify([result]), {
@@ -851,11 +864,91 @@ async function uploadFileToWebDAV(context, fullId, metadata, returnLink) {
 }
 
 
+// 上传到路过图床（IMGCHR）
+async function uploadFileToImgchr(context, fullId, metadata, returnLink) {
+    const { env, waitUntil, uploadConfig, formdata, specifiedChannelName } = context;
+    const db = getDatabase(env);
+
+    const imgchrSettings = uploadConfig.imgchr;
+    if (!imgchrSettings || !imgchrSettings.channels || imgchrSettings.channels.length === 0) {
+        return createResponse('Error: No IMGCHR channel configured', { status: 400 });
+    }
+
+    // 选择渠道：优先使用指定的渠道名称
+    const imgchrChannels = imgchrSettings.channels;
+    let imgchrChannel;
+    if (specifiedChannelName) {
+        imgchrChannel = imgchrChannels.find(ch => ch.name === specifiedChannelName);
+    }
+    if (!imgchrChannel) {
+        imgchrChannel = imgchrSettings.loadBalance?.enabled
+            ? imgchrChannels[Math.floor(Math.random() * imgchrChannels.length)]
+            : imgchrChannels[0];
+    }
+
+    if (!imgchrChannel || !imgchrChannel.apiKey || !imgchrChannel.apiUrl) {
+        return createResponse('Error: IMGCHR channel not properly configured', { status: 400 });
+    }
+
+    // 环境变量里的接口地址可能写错，这里提前返回 400，避免落到 500
+    const apiUrl = toHttpUrl(imgchrChannel.apiUrl);
+    if (!apiUrl) {
+        return createResponse('Error: IMGCHR channel has an invalid apiUrl', { status: 400 });
+    }
+
+    const file = formdata.get('file');
+    if (!file) {
+        return createResponse('Error: No file provided', { status: 400 });
+    }
+
+    // 路过图床仅支持图片，兼容部分客户端不发送 MIME 的情况
+    const fileType = String(metadata.FileType || file.type || '');
+    const fileName = String(metadata.FileName || file.name || '');
+    if (!isImgchrImageInput(fileType, fileName)) {
+        return createResponse('Error: IMGCHR channel only supports image files', { status: 400 });
+    }
+
+    try {
+        const imgchrAPI = new ImgchrAPI({
+            apiUrl,
+            apiKey: imgchrChannel.apiKey,
+            albumId: imgchrChannel.albumId,
+        });
+
+        const result = await imgchrAPI.uploadFile(file, { fileName: metadata.FileName });
+
+        metadata.Channel = 'IMGCHR';
+        metadata.ChannelName = imgchrChannel.name || 'IMGCHR_env';
+        metadata.ImgchrImageUrl = result.url;
+
+        // 图像审查：图床直链可公开访问，直接交给审查服务
+        metadata.Label = await moderateContent(env, result.url);
+
+        try {
+            await db.put(fullId, '', { metadata });
+        } catch {
+            return createResponse('Error: Failed to write to database', { status: 500 });
+        }
+
+        waitUntil(endUpload(context, fullId, metadata));
+
+        // 直接返回图床直链：不附带本实例的 publicUrl，也不经过 /file 跳转
+        return buildUploadResponse(context, result.url, { includePublicUrl: false });
+
+    } catch (error) {
+        console.error('IMGCHR upload error:', error.message);
+        return createResponse(`Error: IMGCHR upload failed - ${error.message}`, { status: 500 });
+    }
+}
+
+
 // 自动切换渠道重试
 async function tryRetry(err, context, uploadChannel, fullId, metadata, fileExt, fileName, fileType, returnLink) {
     const { env, url, formdata } = context;
 
     // 渠道列表（Discord 因为有 10MB 限制，放在最后尝试）
+    // 注意：IMGCHR 刻意不在此列表中。它只作为用户显式选择的渠道，
+    // 允许它失败后回退到其他渠道，但不允许其他渠道失败后把文件灌到免费图床。
     const channelList = ['CloudflareR2', 'TelegramNew', 'S3', 'HuggingFace', 'WebDAV', 'Discord'];
     const errMessages = {};
     errMessages[uploadChannel] = 'Error: ' + uploadChannel + err;
@@ -873,6 +966,8 @@ async function tryRetry(err, context, uploadChannel, fullId, metadata, fileExt, 
         retryRes = await uploadFileToHuggingFace(context, fullId, metadata, returnLink);
     } else if (uploadChannel === 'WebDAV') {
         retryRes = await uploadFileToWebDAV(context, fullId, metadata, returnLink);
+    } else if (uploadChannel === 'IMGCHR') {
+        retryRes = await uploadFileToImgchr(context, fullId, metadata, returnLink);
     } else if (uploadChannel === 'Discord') {
         retryRes = await uploadFileToDiscord(context, fullId, metadata, returnLink);
     }

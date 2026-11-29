@@ -32,6 +32,10 @@ binding = "IMAGES"
 # AI_CONFIG_SECRET 请配置为 Secret，值为至少 32 个字符的随机密钥。
 # TG_BOT_TOKEN = ""
 # TG_CHAT_ID = ""
+# 路过图床（IMGCHR）渠道，API Key 建议使用 wrangler secret put IMGCHR_API_KEY 配置
+# IMGCHR_API_KEY = ""
+# IMGCHR_API_URL = "https://imgchr.com/api/user/upload"
+# IMGCHR_ALBUM_ID = ""
 
 # [[d1_databases]]
 # binding = "img_d1"
