@@ -28,7 +28,30 @@
 
 # 1. 💡 Introduction
 
-CloudFlare ImgBed is a self-hosted image and file hosting solution for Docker and serverless environments, bringing **Telegram**, **Discord**, **Cloudflare R2**, **S3-compatible storage**, **Hugging Face**, **WebDAV**, and more into one management interface. It provides file management, authentication, directory organization, content moderation, a RESTful API, and WebDAV, with a growing range of personalized AI capabilities such as image tag recognition. It is suited to personal image hosting, website asset management, and lightweight file distribution. **[View all features →](https://cfbed.sanyue.de/en/guide/features.html)**
+CloudFlare ImgBed is a self-hosted image and file hosting solution for Docker and serverless environments, bringing **Telegram**, **Discord**, **Cloudflare R2**, **S3-compatible storage**, **Hugging Face**, **WebDAV**, **IMGCHR (imgchr.com)**, and more into one management interface. It provides file management, authentication, directory organization, content moderation, a RESTful API, and WebDAV, with a growing range of personalized AI capabilities such as image tag recognition. It is suited to personal image hosting, website asset management, and lightweight file distribution. **[View all features →](https://cfbed.sanyue.de/en/guide/features.html)**
+
+<details>
+<summary>IMGCHR (imgchr.com) channel (optional)</summary>
+
+Images are stored on IMGCHR, and the upload API returns the IMGCHR direct URL (your own domain is not used, so changing domains or migrating the deployment does not affect links you already shared).
+
+| Environment variable | Required | Description |
+| --- | --- | --- |
+| `IMGCHR_API_KEY` | Yes | Your IMGCHR API key |
+| `IMGCHR_API_URL` | No | Defaults to `https://imgchr.com/api/user/upload` |
+| `IMGCHR_ALBUM_ID` | No | Optional album ID; uploaded images are added to it |
+
+After configuring, you can add or edit an IMGCHR channel in the admin "Upload Channels" page, or call the upload API directly:
+
+```bash
+curl -X POST "https://your-domain/upload?uploadChannel=imgchr" \
+  -H "Authorization: Bearer imgbed_xxx" \
+  -F "file=@test.jpg"
+```
+
+Limitations: images only, no chunked uploads; deleting or renaming a file in ImgBed does not delete the remote IMGCHR copy; image availability depends on IMGCHR.
+
+</details>
 
 ![CloudFlare](readme/海报.png)
 

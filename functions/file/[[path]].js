@@ -5,6 +5,7 @@ import { TelegramAPI } from "../utils/storage/telegramAPI";
 import { DiscordAPI } from "../utils/storage/discordAPI";
 import { HuggingFaceAPI } from "../utils/storage/huggingfaceAPI";
 import { buildWebDAVUrl, WebDAVAPI } from "../utils/storage/webdavAPI";
+import { toHttpUrl } from "../utils/storage/imgchrAPI";
 import {
     setCommonHeaders, setRangeHeaders, handleHeadRequest, getFileContent, isTgChannel,
     returnWithCheck, return404, returnBlockImg, isDomainAllowed, FILE_CACHE_CONTROL
@@ -142,6 +143,12 @@ export async function onRequest(context) {  // Contents of context object
         return await transformImageResponse(context, response);
     }
 
+    /* IMGCHR 渠道（图片存放在路过图床，此路由仅用于管理端预览与公开列表） */
+    if (imgRecord.metadata?.Channel === 'IMGCHR') {
+        const response = await handleImgchrFile(context, imgRecord.metadata, encodedFileName, fileType);
+        return await transformImageResponse(context, response);
+    }
+
     /* 外链渠道 */
     if (imgRecord.metadata?.Channel === 'External') {
         if (!context.imageTransform.requested) {
@@ -150,16 +157,8 @@ export async function onRequest(context) {  // Contents of context object
         }
 
         try {
-            const response = await fetch(imgRecord.metadata?.ExternalLink);
-            if (!response.ok) return response;
-
-            const headers = new Headers(response.headers);
-            setCommonHeaders(headers, encodedFileName, fileType, getFileCacheControl(context));
-            return await transformImageResponse(context, new Response(response.body, {
-                status: response.status,
-                statusText: response.statusText,
-                headers,
-            }));
+            const response = await fetchRemoteImage(context, imgRecord.metadata?.ExternalLink, encodedFileName, fileType);
+            return await transformImageResponse(context, response);
         } catch (error) {
             return new Response(`Error: Failed to fetch external image - ${error.message}`, { status: 500 });
         }
@@ -1106,4 +1105,41 @@ function getWebDAVPublicFileUrl(webdavCredentials, filePath) {
     }
 
     return '';
+}
+
+
+// 拉取远端图片并写入统一响应头（外链与路过图床共用）
+async function fetchRemoteImage(context, imageUrl, encodedFileName, fileType) {
+    const response = await fetch(imageUrl);
+    if (!response.ok) return response;
+
+    const headers = new Headers(response.headers);
+    setCommonHeaders(headers, encodedFileName, fileType, getFileCacheControl(context));
+    return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+    });
+}
+
+
+// 处理 IMGCHR（路过图床）文件读取
+// 说明：对外链接使用图床直链，此路由只服务管理端预览与公开文件列表
+async function handleImgchrFile(context, metadata, encodedFileName, fileType) {
+    const imageUrl = toHttpUrl(metadata?.ImgchrImageUrl);
+
+    if (!imageUrl) {
+        return new Response('Error: IMGCHR image URL not found', { status: 500 });
+    }
+
+    // 未请求图片处理时直接跳转到图床直链
+    if (!context.imageTransform?.requested) {
+        return Response.redirect(imageUrl, 302);
+    }
+
+    try {
+        return await fetchRemoteImage(context, imageUrl, encodedFileName, fileType);
+    } catch (error) {
+        return new Response(`Error: Failed to fetch IMGCHR image - ${error.message}`, { status: 500 });
+    }
 }

@@ -3,6 +3,10 @@ import { purgeCFCache, purgeRandomFileListCache, purgePublicFileListCache } from
 import { addFileToIndex } from "../utils/indexManager.js";
 import { getDatabase } from '../utils/databaseAdapter.js';
 
+// IMGCHR 渠道只接受整文件上传，分块上传统一返回该错误
+export const IMGCHR_CHUNKED_UPLOAD_ERROR = 'Error: IMGCHR channel does not support chunked uploads. Please upload the image in a single request.';
+export const WEBDAV_CHUNKED_UPLOAD_ERROR = 'Error: WebDAV channel does not support chunked uploads. Please use non-chunked upload within your Cloudflare request body limit.';
+
 // 统一的响应创建函数
 export function createResponse(body, options = {}) {
     const defaultHeaders = {

@@ -1,6 +1,7 @@
 import { getDatabase } from '../../../utils/databaseAdapter.js';
 import { normalizeWebDAVHeaders } from '../../../utils/storage/webdavAPI.js';
 import { normalizeS3UserAgent } from '../../../utils/storage/s3Client.js';
+import { DEFAULT_IMGCHR_API_URL, normalizeImgchrChannels } from '../../../utils/storage/imgchrAPI.js';
 
 export async function onRequest(context) {
     // 上传设置相关，GET方法读取设置，POST方法保存设置
@@ -37,6 +38,31 @@ export async function onRequest(context) {
             }
         } catch (error) {
             return new Response(error.message, { status: 400 });
+        }
+
+        // 兼容旧版前端：其保存上传设置时不会提交 imgchr 分组，
+        // 这里保留数据库中已有的 imgchr 配置，避免整体覆盖导致渠道丢失。
+        if (!settings.imgchr) {
+            const existingSettingsStr = await db.get('manage@sysConfig@upload');
+            if (existingSettingsStr) {
+                try {
+                    const existingSettings = JSON.parse(existingSettingsStr);
+                    if (existingSettings.imgchr) {
+                        settings.imgchr = existingSettings.imgchr;
+                    }
+                } catch {
+                    // 旧配置无法解析时忽略，按当前提交内容保存
+                }
+            }
+        }
+
+        // 规范化 IMGCHR 渠道配置：校验地址、清理空白，并确保环境变量渠道的凭据不落库
+        if (settings.imgchr?.channels) {
+            try {
+                normalizeImgchrChannels(settings.imgchr.channels);
+            } catch (error) {
+                return new Response(error.message, { status: 400 });
+            }
         }
 
         // 写入数据库
@@ -328,12 +354,58 @@ export async function getUploadConfig(db, env) {
     webdav.loadBalance = webdavLoadBalance
 
 
+    // =====================读取 IMGCHR 渠道配置=====================
+    const imgchr = {}
+    const imgchrChannels = []
+    imgchr.channels = imgchrChannels
+
+    // 从环境变量读取路过图床配置
+    if (env.IMGCHR_API_KEY) {
+        imgchrChannels.push({
+            id: 1,
+            name: 'IMGCHR_env',
+            type: 'imgchr',
+            savePath: 'environment variable',
+            apiUrl: env.IMGCHR_API_URL || DEFAULT_IMGCHR_API_URL,
+            apiKey: env.IMGCHR_API_KEY,
+            albumId: env.IMGCHR_ALBUM_ID || '',
+            enabled: true,
+            fixed: true,
+        })
+    }
+
+    for (const ic of settingsKV.imgchr?.channels || []) {
+        // 如果 savePath 是 environment variable，修改可变参数
+        if (ic.savePath === 'environment variable') {
+            if (imgchrChannels[0]) {
+                imgchrChannels[0].enabled = ic.enabled
+                if (ic.albumId) {
+                    imgchrChannels[0].albumId = ic.albumId
+                }
+                // 相册 ID 允许用非空数据库值覆盖环境变量；接口地址始终以环境变量为准
+            }
+            continue
+        }
+        // id 自增
+        ic.id = imgchrChannels.length + 1
+        imgchrChannels.push(ic)
+    }
+
+    // 负载均衡
+    const imgchrLoadBalance = settingsKV.imgchr?.loadBalance || {
+        enabled: false,
+        channels: [],
+    }
+    imgchr.loadBalance = imgchrLoadBalance
+
+
     settings.telegram = telegram
     settings.cfr2 = cfr2
     settings.s3 = s3
     settings.discord = discord
     settings.huggingface = huggingface
     settings.webdav = webdav
+    settings.imgchr = imgchr
 
     return settings;
 }
